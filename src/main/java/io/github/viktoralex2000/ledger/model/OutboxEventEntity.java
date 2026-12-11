@@ -11,8 +11,8 @@ import java.time.Instant;
 @Table(name = "outbox_events")
 public class OutboxEventEntity {
 
-	public enum OutboxStatus {PENDING, PUBLISHED, FAILED}
-	
+    public enum OutboxStatus {PENDING, PUBLISHED, FAILED}
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -31,7 +31,7 @@ public class OutboxEventEntity {
     //* event_type : VARCHAR(64)
 
     @JdbcTypeCode(SqlTypes.JSON)
-    @Column(name = "payload", nullable = false, columnDefinition = "jsonb")
+    @Column(name = "payload", nullable = false/*, columnDefinition = "jsonb"*/)
     private String payload;
     //*payload : JSONB
 
@@ -61,139 +61,126 @@ public class OutboxEventEntity {
     private long version;
     //* version : BIGINT
 
-    
+
+//    @PrePersist
+//    private void onCreate() {
+//        Instant now = Instant.now();
+//        this.createdAt = now;
+//    }
 
     @PrePersist
     private void onCreate() {
         Instant now = Instant.now();
         this.createdAt = now;
+        if (this.availableAt == null) {
+            this.availableAt = now;
+        }
     }
 
 
-
-	public String getAggregateType() {
-		return aggregateType;
-	}
-
+    public String getAggregateType() {
+        return aggregateType;
+    }
 
 
-	public void setAggregateType(String aggregateType) {
-		this.aggregateType = aggregateType;
-	}
+    public void setAggregateType(String aggregateType) {
+        this.aggregateType = aggregateType;
+    }
 
 
-
-	public String getAggregateId() {
-		return aggregateId;
-	}
-
+    public String getAggregateId() {
+        return aggregateId;
+    }
 
 
-	public void setAggregateId(String aggregateId) {
-		this.aggregateId = aggregateId;
-	}
+    public void setAggregateId(String aggregateId) {
+        this.aggregateId = aggregateId;
+    }
 
 
-
-	public String getEventType() {
-		return eventType;
-	}
-
+    public String getEventType() {
+        return eventType;
+    }
 
 
-	public void setEventType(String eventType) {
-		this.eventType = eventType;
-	}
+    public void setEventType(String eventType) {
+        this.eventType = eventType;
+    }
 
 
-
-	public String getPayload() {
-		return payload;
-	}
-
+    public String getPayload() {
+        return payload;
+    }
 
 
-	public void setPayload(String payload) {
-		this.payload = payload;
-	}
+    public void setPayload(String payload) {
+        this.payload = payload;
+    }
 
 
-
-	public OutboxStatus getStatus() {
-		return status;
-	}
-
+    public OutboxStatus getStatus() {
+        return status;
+    }
 
 
-	public void setStatus(OutboxStatus status) {
-		this.status = status;
-	}
+    public void setStatus(OutboxStatus status) {
+        this.status = status;
+    }
 
 
-
-	public int getAttempts() {
-		return attempts;
-	}
-
+    public int getAttempts() {
+        return attempts;
+    }
 
 
-	public void setAttempts(int attempts) {
-		this.attempts = attempts;
-	}
+    public void setAttempts(int attempts) {
+        this.attempts = attempts;
+    }
 
 
-
-	public Instant getAvailableAt() {
-		return availableAt;
-	}
-
+    public Instant getAvailableAt() {
+        return availableAt;
+    }
 
 
-	public void setAvailableAt(Instant availableAt) {
-		this.availableAt = availableAt;
-	}
+    public void setAvailableAt(Instant availableAt) {
+        this.availableAt = availableAt;
+    }
 
 
-
-	public Instant getCreatedAt() {
-		return createdAt;
-	}
-
+    public Instant getCreatedAt() {
+        return createdAt;
+    }
 
 
-	public void setCreatedAt(Instant createdAt) {
-		this.createdAt = createdAt;
-	}
+    public void setCreatedAt(Instant createdAt) {
+        this.createdAt = createdAt;
+    }
 
 
-
-	public Instant getPublishedAt() {
-		return publishedAt;
-	}
-
+    public Instant getPublishedAt() {
+        return publishedAt;
+    }
 
 
-	public void setPublishedAt(Instant publishedAt) {
-		this.publishedAt = publishedAt;
-	}
+    public void setPublishedAt(Instant publishedAt) {
+        this.publishedAt = publishedAt;
+    }
 
 
-
-	public long getVersion() {
-		return version;
-	}
-
+    public long getVersion() {
+        return version;
+    }
 
 
-	public void setVersion(long version) {
-		this.version = version;
-	}
+    public void setVersion(long version) {
+        this.version = version;
+    }
 
 
-
-	public Long getId() {
-		return id;
-	}
+    public Long getId() {
+        return id;
+    }
 }
 
 /*

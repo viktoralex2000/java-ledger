@@ -1,6 +1,7 @@
 package io.github.viktoralex2000.ledger.messaging;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+//import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 
 import io.micrometer.core.instrument.MeterRegistry;
 import io.github.viktoralex2000.ledger.model.OutboxEventEntity;
