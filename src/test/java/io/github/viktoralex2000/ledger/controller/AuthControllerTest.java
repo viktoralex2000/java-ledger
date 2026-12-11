@@ -190,7 +190,7 @@ public class AuthControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(refreshRequest)))
                 //Ожидание статуса 200
-                .andExpect(MockMvcResultMatchers.status().isOk());
+                .andExpect(MockMvcResultMatchers.status().isNoContent());
 
         Mockito.verify(authService, Mockito.times(1))
                 .logout(any(String.class));
@@ -219,7 +219,7 @@ public class AuthControllerTest {
 
         //Создание объекта аутентификации
         UsernamePasswordAuthenticationToken upaToken = new UsernamePasswordAuthenticationToken(
-                new UserEntity(), //Оборачиваем user в Principal
+                user, //Оборачиваем user в Principal
                 null, //Пароль не нужен
                 List.of() //Список ролей тут не важен
         );
