@@ -139,15 +139,25 @@ public class TransferService {
 
         //Если комиссия больше нуля, то переводим её на системный кошелек в той же валюте.
         if (fee.compareTo(BigDecimal.ZERO) > 0) {
-            WalletEntity feeWallet = walletRepository.findSystemWallet(properties.app().feeWalletOwnerEmail(), from.getCurrency())
-                    .orElse(null);
-            if (feeWallet != null && !feeWallet.getId().equals(from.getId())) {
-                walletRepository.findByIdForUpdate(feeWallet.getId()).ifPresent(locked -> {
-                    ledgerService.post(locked, LedgerEntryEntity.EntryType.CREDIT, fee, opKey,
-                            "Transfer fee from wallet " + from.getId());
-                });
+            WalletEntity feeWallet = walletRepository.findSystemWallet(from.getCurrency(), properties.app().feeWalletOwnerEmail())
+            		
+            		.orElseThrow(() -> new IllegalStateException(
+                            "Fee wallet not found for currency " + from.getCurrency()));
+            
+            requireActive(feeWallet);
+            
+            if (feeWallet.getId().equals(from.getId())) {
+                throw new IllegalStateException("Fee wallet cannot be the source wallet");
             }
+            
+            ledgerService.post(
+                    feeWallet,
+                    LedgerEntryEntity.EntryType.CREDIT,
+                    fee,
+                    opKey + ":fee",
+                    "Transfer fee from wallet " + from.getId());
         }
+          
 
         //Меняем статуас перевода на Completed, ставим время завершения
         transfer.setStatus(TransferEntity.TransferStatus.COMPLETED);
