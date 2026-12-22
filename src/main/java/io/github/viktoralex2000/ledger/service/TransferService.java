@@ -143,7 +143,7 @@ public class TransferService {
         ledgerService.post(to, LedgerEntryEntity.EntryType.CREDIT, converted, opKey,
                 "Transfer from wallet " + from.getId());
 
-        //Комиссия на системный кошелёк (уже заблокированный)
+        // Комиссия на системный кошелёк (уже заблокированный)
         if (feeWallet != null) {
             ledgerService.post(
                     feeWallet,
@@ -153,7 +153,7 @@ public class TransferService {
                     "Transfer fee from wallet " + from.getId());
         }
 
-        //Завершение
+        // Завершение
         transfer.setStatus(TransferEntity.TransferStatus.COMPLETED);
         transfer.setCompletedAt(Instant.now());
         transferRepository.save(transfer);
