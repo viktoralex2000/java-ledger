@@ -20,10 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
+import java.util.*;
 
 @Service
 public class TransferService {
@@ -59,65 +56,74 @@ public class TransferService {
             throw new BadRequestException("Source and destination wallets must differ");
         }
 
-        //Блокировка кошельков - пессимистик райт в репозитори. Кошельки заблокированы
-        //пока мы не знакончим. Проводим блокировку в порядке величины id кошелька
-        //Для избежания взаимной блокировки.
-
-        //WalletEntity from = walletRepository.findByIdForUpdate(request.fromWalletId())
-        //        .orElseThrow(() -> new ResourceNotFoundException("Wallet not found with id: " + request.fromWalletId()));
-        //WalletEntity to = walletRepository.findByIdForUpdate(request.toWalletId())
-        //        .orElseThrow(() -> new ResourceNotFoundException("Wallet not found with id: " + request.toWalletId()));
-
-        Long fromId = request.fromWalletId();
-        Long toId = request.toWalletId();
-
-        // Выясняем, у кого id меньше
-        Long firstLockId = Math.min(fromId, toId);
-        Long secondLockId = Math.max(fromId, toId);
-
-        // Блокируем первый - с меньшим id
-        WalletEntity firstLocked = walletRepository.findByIdForUpdate(firstLockId)
-                .orElseThrow(() -> new ResourceNotFoundException("Wallet not found: " + firstLockId));
-
-        // Блокируем второй с большим id
-        WalletEntity secondLocked = walletRepository.findByIdForUpdate(secondLockId)
-                .orElseThrow(() -> new ResourceNotFoundException("Wallet not found: " + secondLockId));
-
-        // Теперь распределяем их в правильные переменные
-        WalletEntity from = fromId.equals(firstLockId) ? firstLocked : secondLocked;
-        WalletEntity to = toId.equals(firstLockId) ? firstLocked : secondLocked;
-
-
-        //Проверяем что кошелек from принадлежит тому юзеру что делает перевод.
-        if (!from.getUser().getId().equals(user.getId())) {
-            throw new ResourceNotFoundException("Wallet not found with id: " + request.fromWalletId());
-        }
-        //Проверка что оба кошелька ACTIVE
-        requireActive(from);
-        requireActive(to);
-
-        //Рассчёт комиссии и проверка баланса.
         BigDecimal amount = request.amount();
         BigDecimal fee = computeFee(amount);
         BigDecimal totalDebit = amount.add(fee).setScale(MONEY_SCALE, RoundingMode.HALF_UP);
 
-        //Если на балансе меньше чем totalDebit - выдаём ошибку
+        Long fromId = request.fromWalletId();
+        Long toId = request.toWalletId();
+
+        Long feeWalletId = null;
+        if (fee.compareTo(BigDecimal.ZERO) > 0) {
+            String currency = walletRepository.findCurrencyById(fromId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Wallet not found with id: " + fromId));
+
+            feeWalletId = walletRepository.findSystemWalletId(currency, properties.app().feeWalletOwnerEmail())
+                    .orElseThrow(() -> new IllegalStateException("Fee wallet not found for currency " + currency));
+
+            if (feeWalletId.equals(fromId)) {
+                throw new IllegalStateException("Fee wallet cannot be the source wallet");
+            }
+        }
+
+        //Собрать уникальные ID и отсортировать по возрастанию
+        Set<Long> walletIds = new HashSet<>();
+        walletIds.add(fromId);
+        walletIds.add(toId);
+        if (feeWalletId != null) {
+            walletIds.add(feeWalletId);
+        }
+        List<Long> sortedIds = walletIds.stream().sorted().toList();
+
+        //Захват блокировок в одном порядке по отсортированным Id
+        Map<Long, WalletEntity> locked = new HashMap<>();
+        for (Long id : sortedIds) {
+            WalletEntity wallet = walletRepository.findByIdForUpdate(id)
+                    .orElseThrow(() -> new ResourceNotFoundException("Wallet not found with id: " + id));
+            locked.put(id, wallet);
+        }
+
+        //Достать сущности
+        WalletEntity from = locked.get(fromId);
+        WalletEntity to = locked.get(toId);
+        WalletEntity feeWallet = feeWalletId != null ? locked.get(feeWalletId) : null;
+
+        //from должен принадлежать текущему пользователю
+        if (!from.getUser().getId().equals(user.getId())) {
+            throw new ResourceNotFoundException("Wallet not found with id: " + fromId);
+        }
+
+        //Оба основных кошелька должны быть ACTIVE
+        requireActive(from);
+        requireActive(to);
+
+        //Если комиссия есть fee-кошелёк тоже должен быть ACTIVE
+        if (feeWallet != null) {
+            requireActive(feeWallet);
+        }
+
+        //Достаточно ли средств (сумма + комиссия)
         if (from.getBalance().compareTo(totalDebit) < 0) {
             throw new InsufficientFundsException(
                     "Insufficient funds: required " + totalDebit + " " + from.getCurrency()
                             + ", available " + from.getBalance() + " " + from.getCurrency());
         }
 
-        //Конвертация валют
-        BigDecimal rate;
-        //Узнаём текущую разницу между валютами кошельков
-        rate = fxService.rate(from.getCurrency(), to.getCurrency());
+        //FX
+        BigDecimal rate = fxService.rate(from.getCurrency(), to.getCurrency());
+        BigDecimal converted = fxService.convert(amount, from.getCurrency(), to.getCurrency());
 
-        BigDecimal converted;
-        //Конвертируем
-        converted = fxService.convert(amount, from.getCurrency(), to.getCurrency());
-
-        //Создание и сохранение сущности-перевода - создание записи о переводе.
+        //Создание перевода
         TransferEntity transfer = new TransferEntity();
         transfer.setIdempotencyKey(idempotencyKey);
         transfer.setUser(user);
@@ -130,26 +136,15 @@ public class TransferService {
         transfer.setFee(fee);
         transferRepository.save(transfer);
 
-        //Сохранение данные перевода в бухгалтерскую книгу
+        //Проводки в леджере
         String opKey = "transfer:" + transfer.getId();
         ledgerService.post(from, LedgerEntryEntity.EntryType.DEBIT, totalDebit, opKey,
                 "Transfer to wallet " + to.getId() + " (+fee " + fee + " " + from.getCurrency() + ")");
         ledgerService.post(to, LedgerEntryEntity.EntryType.CREDIT, converted, opKey,
                 "Transfer from wallet " + from.getId());
 
-        //Если комиссия больше нуля, то переводим её на системный кошелек в той же валюте.
-        if (fee.compareTo(BigDecimal.ZERO) > 0) {
-            WalletEntity feeWallet = walletRepository.findSystemWallet(from.getCurrency(), properties.app().feeWalletOwnerEmail())
-            		
-            		.orElseThrow(() -> new IllegalStateException(
-                            "Fee wallet not found for currency " + from.getCurrency()));
-            
-            requireActive(feeWallet);
-            
-            if (feeWallet.getId().equals(from.getId())) {
-                throw new IllegalStateException("Fee wallet cannot be the source wallet");
-            }
-            
+        //Комиссия на системный кошелёк (уже заблокированный)
+        if (feeWallet != null) {
             ledgerService.post(
                     feeWallet,
                     LedgerEntryEntity.EntryType.CREDIT,
@@ -157,13 +152,12 @@ public class TransferService {
                     opKey + ":fee",
                     "Transfer fee from wallet " + from.getId());
         }
-          
 
-        //Меняем статуас перевода на Completed, ставим время завершения
+        //Завершение
         transfer.setStatus(TransferEntity.TransferStatus.COMPLETED);
         transfer.setCompletedAt(Instant.now());
         transferRepository.save(transfer);
-        //Сохранение данных в аутбокс.
+
         outboxService.emit("transfer", String.valueOf(transfer.getId()), "TRANSFER_COMPLETED", eventPayload(transfer));
 
         return TransferDto.from(transfer);

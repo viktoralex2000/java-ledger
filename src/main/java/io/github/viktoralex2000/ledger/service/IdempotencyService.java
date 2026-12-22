@@ -31,6 +31,20 @@ public class IdempotencyService {
     private final Duration ttl;
     private final boolean useRedis;
 
+    /*если ключа нет в Redis:
+    поставь "pending" атомарно (NX)
+    если получилось:
+    выполни transfer
+    сохрани ответ в Redis (TTL 24ч)
+    верни ответ
+            (при ошибке — удали ключ, пробрось ошибку)
+    иначе:
+    подожди до 3 сек готовый ответ
+    если дождался — верни его
+    иначе — 409 Conflict
+    иначе (в Redis уже готовый ответ):
+    верни его*/
+
     public IdempotencyService(RedisTemplate<String, Object> redisTemplate,
                               ObjectMapper objectMapper,
                               LedgerProperties properties) {
