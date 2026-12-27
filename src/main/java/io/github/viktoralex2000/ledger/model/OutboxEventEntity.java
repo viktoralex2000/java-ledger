@@ -30,7 +30,7 @@ public class OutboxEventEntity {
     private String eventType;
     //* event_type : VARCHAR(64)
 
-    @JdbcTypeCode(SqlTypes.JSON)
+    @JdbcTypeCode(SqlTypes.JSON)//todo Внимание - если будет ошибка, раскомментировать
     @Column(name = "payload", nullable = false/*, columnDefinition = "jsonb"*/)
     private String payload;
     //*payload : JSONB

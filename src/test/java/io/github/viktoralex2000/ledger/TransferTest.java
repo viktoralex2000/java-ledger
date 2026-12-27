@@ -1,5 +1,6 @@
 package io.github.viktoralex2000.ledger;
 
+import io.github.viktoralex2000.ledger.config.TestcontainersConfiguration;
 import io.github.viktoralex2000.ledger.dto.CreateWalletRequest;
 import io.github.viktoralex2000.ledger.dto.RegisterRequest;
 import io.github.viktoralex2000.ledger.dto.TransferRequest;
@@ -10,13 +11,12 @@ import io.github.viktoralex2000.ledger.repository.*;
 import io.github.viktoralex2000.ledger.service.FxService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentMatchers;
-import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
+import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.RedisTemplate;
-import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.http.MediaType;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.test.context.ActiveProfiles;
@@ -31,19 +31,16 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.math.BigDecimal;
-import java.time.Duration;
-import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-@SpringBootTest //Поднять приложение целиком
-@AutoConfigureMockMvc //Эмулятор запросов MockMvc
-@ActiveProfiles("test") //Использовать настройки из application-test.properties
-@Transactional //Вешает аннотацию транзакции на каждый тестовый метод. В конце теста она делает ROLLBACK
-//Это нужно для удаления всех изменений сделанных предыдущими вызванными тестовыми методами.
+@SpringBootTest
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+@Transactional
+@Import(TestcontainersConfiguration.class)
 public class TransferTest {
     @Autowired
     MockMvc mockMvc;
@@ -67,13 +64,17 @@ public class TransferTest {
     private KafkaTemplate<String, Object> kafkaTemplate;
     @MockitoBean
     private OutboxPoller outboxPoller;
-    @MockitoBean
+    @Autowired
     private RedisTemplate<String, Object> redisTemplate;
-
-    private Map<String, Object> fakeRedisStorage;
 
     @BeforeEach
     public void beforeEach() {
+
+        redisTemplate.execute((RedisCallback<Void>) connection -> {
+            connection.serverCommands().flushDb();
+            return null;
+        });
+
         //Добавление валюты
         ExchangeRateEntity rate = new ExchangeRateEntity();
         rate.setBaseCurrency("SUR");
@@ -81,58 +82,6 @@ public class TransferTest {
         rate.setRate(new BigDecimal("6.00"));
         exchangeRateRepository.save(rate);
         fxService.refresh();
-
-        //Настройка фейкового Redis
-        fakeRedisStorage = new ConcurrentHashMap<>();
-        ValueOperations<String, Object> valueOps = Mockito.mock(ValueOperations.class);
-        Mockito.when(redisTemplate.opsForValue()).thenReturn(valueOps);
-
-        //Имитируем get()
-        Mockito.when(valueOps.get(ArgumentMatchers.anyString()))
-                .thenAnswer(invocation -> {
-                    String key = invocation.getArgument(0);
-                    return fakeRedisStorage.get(key);
-                });
-
-        //Имитируем setIfAbsent()
-        Mockito.when(valueOps.setIfAbsent(ArgumentMatchers.anyString(), ArgumentMatchers.any(),
-                ArgumentMatchers.any(Duration.class))).thenAnswer(invocation -> {
-            String key = invocation.getArgument(0);
-            Object value = invocation.getArgument(1);
-            // putIfAbsent возвращает null, если ключа не было (мы его заняли)
-            return fakeRedisStorage.putIfAbsent(key, value) == null;
-        });
-
-        //Имитируем set()
-        Mockito.doAnswer(invocation -> {
-            String key = invocation.getArgument(0);
-            Object value = invocation.getArgument(1);
-            fakeRedisStorage.put(key, value);
-            return null;
-        }).when(valueOps).set(ArgumentMatchers.anyString(), ArgumentMatchers.any(),
-                ArgumentMatchers.any(Duration.class));
-
-        //Имитируем delete()
-        Mockito.doAnswer(invocation -> {
-            String key = invocation.getArgument(0);
-            fakeRedisStorage.remove(key);
-            return null;
-        }).when(redisTemplate).delete(ArgumentMatchers.anyString());
-
-        // 5. Имитируем increment() для RateLimitService
-        Mockito.when(valueOps.increment(ArgumentMatchers.anyString())).thenAnswer(invocation -> {
-            String key = invocation.getArgument(0);
-            // Берем текущее значение (если null, то 0), прибавляем 1 и кладем обратно
-            Long currentValue = (Long) fakeRedisStorage.getOrDefault(key, 0L);
-            Long newValue = currentValue + 1;
-            fakeRedisStorage.put(key, newValue);
-            return newValue;
-        });
-
-        // 6. Имитируем expire() для RateLimitService
-        Mockito.when(redisTemplate.expire(ArgumentMatchers.anyString(), ArgumentMatchers.any(Duration.class)))
-                .thenReturn(true);
-
 
     }
 
@@ -384,10 +333,5 @@ public class TransferTest {
         String responseString = result.getResponse().getContentAsString();
         return objectMapper.readTree(responseString);
     }
-
-//Каждый тест будет состоять из двух частей:
-//  1) Подготовка
-//  2) Вызов
-//  3) Проверка
 
 }
